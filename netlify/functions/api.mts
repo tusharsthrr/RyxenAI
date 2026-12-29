@@ -72,7 +72,7 @@ async function handle(req: Request, context: Context) {
   }
   if (pathname === '/api/auth/session' && req.method === 'GET') {
     const user = await account()
-    return json(user ?? { detail: 'Authentication required.' }, user ? 200 : 401)
+    return json(user ?? { authenticated: false })
   }
   if (req.method !== 'POST') return error(405, 'POST required.')
   if (

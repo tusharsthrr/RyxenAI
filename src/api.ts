@@ -14,6 +14,7 @@ async function authRequest(path: string, options?: RequestInit) {
     credentials: 'include',
   })
   const body = await response.json().catch(() => ({ detail: 'The server returned an invalid response.' }))
+  if (body.authenticated === false) throw new Error('Authentication required.')
   if (!response.ok || body.detail)
     throw new Error(body.detail ?? `Authentication request failed with status ${response.status}.`)
   return body as AuthUser
