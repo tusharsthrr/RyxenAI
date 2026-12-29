@@ -10,9 +10,11 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@netlify/database": "^2.0.6",
     "@vitejs/plugin-react": "latest",
     "framer-motion": "latest",
     "lucide-react": "latest",
+    "openai": "^7.82.1",
     "react": "latest",
     "react-dom": "latest",
     "react-markdown": "^10.1.0",
@@ -22,6 +24,8 @@
     "vite": "latest"
   },
   "devDependencies": {
+    "@netlify/functions": "^7.1.1",
+    "@types/node": "^26.6.12",
     "@types/react": "latest",
     "@types/react-dom": "latest"
   }

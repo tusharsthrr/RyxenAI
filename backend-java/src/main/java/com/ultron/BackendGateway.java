@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
-/** Local API boundary. Authentication is persistent and chat is session-protected. */
+/** Local API boundary. Authentication is persistent and account chat is session-protected. */
 public final class BackendGateway {
     private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build();
     private static final String AI_URL = System.getenv().getOrDefault("AI_ENGINE_URL", "http://127.0.0.1:8000");
@@ -38,6 +38,7 @@ public final class BackendGateway {
     private record User(String username, String displayName, String email, byte[] salt, byte[] hash) {}
 
     public static void main(String[] args) throws IOException {
+        System.setProperty("sun.net.httpserver.maxReqTime", "15");
         loadUsers();
         int port = Integer.parseInt(System.getenv().getOrDefault("JAVA_PORT", "8080"));
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
@@ -47,7 +48,8 @@ public final class BackendGateway {
         server.createContext("/api/auth/session", BackendGateway::session);
         server.createContext("/api/auth/logout", BackendGateway::logout);
         server.createContext("/api/chat", BackendGateway::chat);
-        server.setExecutor(null); server.start();
+        server.createContext("/api/guest/chat", BackendGateway::guest);
+        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(12)); server.start();
         System.out.println("ULTRON Java gateway listening on http://127.0.0.1:" + port);
     }
 
@@ -55,11 +57,12 @@ public final class BackendGateway {
         try {
             HttpRequest request = HttpRequest.newBuilder().uri(URI.create(AI_URL + "/health")).timeout(java.time.Duration.ofSeconds(3)).GET().build();
             HttpResponse<String> ai = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+            if (ai.statusCode() != 200) throw new IOException("Engine health failed");
             respond(exchange, 200, "{\"status\":\"ok\",\"service\":\"java-gateway\",\"ai\":" + ai.body() + "}");
         } catch (Exception error) { respond(exchange, 200, "{\"status\":\"ok\",\"service\":\"java-gateway\",\"ai\":{\"status\":\"unavailable\"}}"); }
     }
 
-    private static void register(HttpExchange exchange) throws IOException {
+    private static synchronized void register(HttpExchange exchange) throws IOException {
         if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) { respond(exchange, 405, "{\"detail\":\"POST is required\"}"); return; }
         Map<String, String> fields = fields(readAll(exchange.getRequestBody()));
         String name = fields.getOrDefault("name", "").trim(), username = fields.getOrDefault("username", "").trim().toLowerCase(), email = fields.getOrDefault("email", "").trim().toLowerCase(), password = fields.getOrDefault("password", "");
@@ -81,13 +84,73 @@ public final class BackendGateway {
     private static void session(HttpExchange exchange) throws IOException { User user = currentUser(exchange); if (user == null) { respond(exchange, 401, "{\"detail\":\"Authentication required.\"}"); return; } respond(exchange, 200, userJson(user)); }
     private static void logout(HttpExchange exchange) throws IOException { String token = cookie(exchange, "ultron_session"); if (token != null) SESSIONS.remove(token); exchange.getResponseHeaders().add("Set-Cookie", "ultron_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Strict"); respond(exchange, 200, "{\"ok\":true}"); }
 
+    // Vite is a loopback proxy. All users behind it share the same budget.
+    private static final int ALLOWANCE = Integer.parseInt(System.getenv().getOrDefault("GUEST_PER_DAY", "20"));
+    private static final int RATE = Integer.parseInt(System.getenv().getOrDefault("GUEST_PER_MINUTE", "5"));
+    private static final Map<String, Budget> BUDGETS = new ConcurrentHashMap<>();
+
+    private static final class Budget {
+        private final java.util.Deque<Long> attempts = new java.util.ArrayDeque<>();
+
+        synchronized String reserve() {
+            long now = System.currentTimeMillis();
+            while (!attempts.isEmpty() && attempts.peek() <= now - 86_400_000L) attempts.remove();
+            if (attempts.size() >= ALLOWANCE) return "Daily guest allowance reached. Sign in or try again later.";
+            if (attempts.stream().filter(time -> time > now - 60_000L).count() >= RATE)
+                return "Guest rate limit reached. Wait a minute before trying again.";
+            attempts.add(now);
+            return null;
+        }
+    }
+
+    private static void guest(HttpExchange exchange) throws IOException {
+        forward(exchange, true);
+    }
+
     private static void chat(HttpExchange exchange) throws IOException {
-        if (currentUser(exchange) == null) { respond(exchange, 401, "{\"detail\":\"Authentication required.\"}"); return; }
-        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) { respond(exchange, 405, "{\"detail\":\"POST is required\"}"); return; }
-        String requestBody = readAll(exchange.getRequestBody()); if (requestBody.isBlank() || requestBody.length() > 700_000) { respond(exchange, 400, "{\"detail\":\"A non-empty chat request is required and must be under 700 KB.\"}"); return; }
-        try { HttpRequest request = HttpRequest.newBuilder().uri(URI.create(AI_URL + "/v1/chat")).timeout(java.time.Duration.ofSeconds(50)).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(requestBody)).build(); HttpResponse<String> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString()); respond(exchange, response.statusCode(), response.body()); }
-        catch (InterruptedException error) { Thread.currentThread().interrupt(); respond(exchange, 504, "{\"detail\":\"AI service request was interrupted.\"}"); }
-        catch (Exception error) { respond(exchange, 503, "{\"detail\":\"AI service is unavailable. Start the FastAPI service on port 8000.\"}"); }
+        User user = currentUser(exchange);
+        String expected = exchange.getRequestHeaders().getFirst("X-Ultron-Account");
+        if (user == null || (expected != null && !user.username().equals(expected))) {
+            respond(exchange, 401, "{\"detail\":\"Authentication required.\"}");
+            return;
+        }
+        forward(exchange, false);
+    }
+
+    private static void forward(HttpExchange exchange, boolean guest) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            respond(exchange, 405, "{\"detail\":\"POST is required.\"}");
+            return;
+        }
+        if (guest) {
+            String peer = exchange.getRemoteAddress().getAddress().getHostAddress();
+            String limit = BUDGETS.computeIfAbsent(peer, key -> new Budget()).reserve();
+            if (limit != null) {
+                respond(exchange, 429, "{\"detail\":\"" + limit + "\"}");
+                return;
+            }
+        }
+        int max = guest ? 49152 : 700000;
+        byte[] body = exchange.getRequestBody().readNBytes(max + 1);
+        if (body.length == 0 || body.length > max) {
+            respond(exchange, 413, "{\"detail\":\"Request outside size limit. Shorten your message.\"}");
+            return;
+        }
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(AI_URL + (guest ? "/v1/guest" : "/v1/chat")))
+                .timeout(java.time.Duration.ofSeconds(guest ? 30 : 50))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+            var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 422)
+                respond(exchange, 422, "{\"detail\":\"Invalid message format or length.\"}");
+            else respond(exchange, response.statusCode(), response.body());
+        } catch (java.net.http.HttpTimeoutException error) {
+            respond(exchange, 504, "{\"detail\":\"The engine timed out. Try again.\"}");
+        } catch (Exception error) {
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            respond(exchange, 503, "{\"detail\":\"Engine unavailable. Check the connection and retry.\"}");
+        }
     }
 
     private static User currentUser(HttpExchange exchange) { String token = cookie(exchange, "ultron_session"); return token == null ? null : SESSIONS.get(token); }

@@ -1,0 +1,112 @@
+"""Integration checks against isolated gateway, engine and provider fixture."""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.cookiejar import CookieJar
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = '127.0.0.1'
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind((HOST, 0))
+        return sock.getsockname()[1]
+
+
+class Provider(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def respond(self, data):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode())
+
+    def do_GET(self):
+        self.respond({'data': [{'id': 'fixture'}]})
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        self.server.payload = data
+        content = 'x' * 4001 if data['messages'][-1]['content'] == 'long' else '**fixture**'
+        self.respond({'choices': [{'message': {'content': content}}]})
+
+
+class Gateway(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        store = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(store.cleanup)
+        subprocess.run(['javac', '-d', store.name, str(next((ROOT / 'backend-java').rglob('BackendGateway.java')))], check=True)
+        cls.provider = ThreadingHTTPServer((HOST, 0), Provider)
+        threading.Thread(target=cls.provider.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.provider.server_close)
+        cls.addClassCleanup(cls.provider.shutdown)
+        engine = free_port()
+        gateway = free_port()
+        cls.base = f'http://{HOST}:{gateway}/api'
+        env = dict(os.environ, FREELLM_API_KEY='fixture', FREELLM_MODEL='fixture',
+                   FREELLM_BASE_URL=f'http://{HOST}:{cls.provider.server_port}/v1',
+                   JAVA_PORT=str(gateway), AI_ENGINE_URL=f'http://{HOST}:{engine}',
+                   GUEST_PER_DAY='6', GUEST_PER_MINUTE='6')
+        for args in ([sys.executable, '-m', 'uvicorn', 'main:app', '--app-dir', str(ROOT / 'ai-engine'),
+                      '--port', str(engine), '--log-level', 'error'],
+                     ['java', '-cp', '.', 'com.ultron.BackendGateway']):
+            proc = subprocess.Popen(args, cwd=store.name, env=env)
+            cls.addClassCleanup(proc.wait, timeout=5)
+            cls.addClassCleanup(proc.terminate)
+        cls.client = build_opener(HTTPCookieProcessor(CookieJar()))
+        for _ in range(60):
+            try:
+                if cls.request('/health')[1]['ai'].get('providerReachable'):
+                    return
+            except URLError:
+                pass
+            time.sleep(.2)
+        raise RuntimeError('Test services not ready')
+
+    @classmethod
+    def request(cls, route, data=None):
+        body = json.dumps(data).encode() if data is not None else None
+        req = Request(cls.base + route, data=body, headers={'Content-Type': 'application/json'})
+        try:
+            response = cls.client.open(req, timeout=8)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            return response.status, json.load(response)
+
+    def test_account_boundary(self):
+        data = {'conversationId': 'test', 'messages': [{'role': 'user', 'content': 'hello'}]}
+        self.assertEqual(self.request('/chat', data)[0], 401)
+        account = dict(name='Test', username='tester', email='test@example.invalid', password='test-secret-123')
+        self.assertEqual(self.request('/auth/register', account)[0], 201)
+        self.assertEqual(self.request('/chat', data)[0], 200)
+        self.assertEqual(self.request('/auth/logout', {})[0], 200)
+        self.assertEqual(self.request('/auth/session')[0], 401)
+        self.assertEqual(self.request('/chat', data)[0], 401)
+
+    def test_guest_bounds(self):
+        def send(text, role='user'):
+            return self.request('/guest/chat', dict(conversationId='test', language='hinglish',
+                                messages=[dict(role=role, content=text)]))
+        self.assertEqual(send('hello')[0], 200)
+        self.assertEqual(self.provider.payload['max_tokens'], 600)
+        self.assertIn('hinglish', self.provider.payload['messages'][0]['content'])
+        self.assertEqual(send('override', 'system')[0], 422)
+        self.assertEqual(send('x' * 4001)[0], 422)
+        self.assertEqual(send('x' * 50000)[0], 413)
+        self.assertEqual(send('long')[0], 502)
+        self.assertEqual(send('hello')[0], 200)
+        self.assertEqual(send('hello')[0], 429)

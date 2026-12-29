@@ -1,31 +1,74 @@
 export type ChatMessage = { role: 'user' | 'assistant'; content: string }
-export type LanguagePreference = 'auto' | 'english' | 'hindi' | 'hinglish' | 'german' | 'french' | 'spanish' | 'japanese'
+export type LanguagePreference =
+  'auto' | 'english' | 'hindi' | 'hinglish' | 'german' | 'french' | 'spanish' | 'japanese'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 
 export type AuthUser = { username: string; displayName: string; email: string }
 
 async function authRequest(path: string, options?: RequestInit) {
-  const response = await fetch(`${API_BASE}${path}`, { ...options, headers: { 'Content-Type': 'application/json', ...(options?.headers ?? {}) }, credentials: 'include' })
+  const response = await fetch(`${API_BASE}${path}`, {
+    signal: AbortSignal.timeout(10000),
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options?.headers ?? {}) },
+    credentials: 'include',
+  })
   const body = await response.json().catch(() => ({ detail: 'The server returned an invalid response.' }))
-  if (!response.ok) throw new Error(body.detail ?? `Authentication request failed with status ${response.status}.`)
+  if (!response.ok || body.detail)
+    throw new Error(body.detail ?? `Authentication request failed with status ${response.status}.`)
   return body as AuthUser
 }
 
 export const getSession = () => authRequest('/auth/session')
-export const login = (identifier: string, password: string) => authRequest('/auth/login', { method: 'POST', body: JSON.stringify({ identifier, password }) })
-export const register = (name: string, username: string, email: string, password: string) => authRequest('/auth/register', { method: 'POST', body: JSON.stringify({ name, username, email, password }) })
-export async function logout() { await fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'include' }) }
+export const login = (identifier: string, password: string) =>
+  authRequest('/auth/login', { method: 'POST', body: JSON.stringify({ identifier, password }) })
+export const register = (name: string, username: string, email: string, password: string) =>
+  authRequest('/auth/register', { method: 'POST', body: JSON.stringify({ name, username, email, password }) })
 
-export async function sendChatMessage(conversationId: string, messages: ChatMessage[], language: LanguagePreference = 'auto', signal?: AbortSignal) {
-  const response = await fetch(`${API_BASE}/chat`, {
+export const logout = () => authRequest('/auth/logout', { method: 'POST' })
+export async function health() {
+  try {
+    const response = await fetch(API_BASE + '/health', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(6000),
+    })
+    const data = await response.json()
+    return response.ok &&
+      data.status === 'ok' &&
+      data.ai?.status === 'ok' &&
+      data.ai.providerReachable === true
+      ? 'online'
+      : 'offline'
+  } catch {
+    return 'offline'
+  }
+}
+
+export async function sendChatMessage(
+  conversationId: string,
+  messages: ChatMessage[],
+  language: LanguagePreference,
+  account?: string,
+) {
+  const context: ChatMessage[] = []
+  let remaining = account ? (import.meta.env.PROD ? 32000 : 140000) : 12000
+  for (const { role, content } of messages.slice(account ? -50 : -11).reverse()) {
+    remaining -= content.length
+    if (remaining < 0) break
+    context.unshift({ role, content })
+  }
+  if (context[0]?.role === 'assistant') context.shift()
+  const response = await fetch(API_BASE + (account ? '/chat' : '/guest/chat'), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ conversationId, messages, language }),
-    signal,
+    credentials: 'include',
+    signal: AbortSignal.timeout(account ? 55000 : 35000),
+    headers: { 'Content-Type': 'application/json', ...(account ? { 'X-Ultron-Account': account } : {}) },
+    body: JSON.stringify({ conversationId, messages: context, language }),
   })
-
-  const body = await response.json().catch(() => ({ detail: 'The server returned an invalid response.' }))
-  if (!response.ok) throw new Error(body.detail ?? `Chat request failed with status ${response.status}.`)
-  return body as { conversationId: string; message: string; model: string; voiceMode?: 'normal' | 'analytical' | 'alert' | 'playful' | 'serious' | 'cinematic' }
+  const body = await response.json().catch(() => null)
+  if (!response.ok || !body?.message?.trim() || /ai backend is currently unreachable/i.test(body.message))
+    throw new Error(
+      typeof body?.detail === 'string' ? body.detail : 'No reply received. Check the engine and retry.',
+    )
+  return body as { message: string; voiceMode: string }
 }

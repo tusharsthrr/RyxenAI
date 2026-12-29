@@ -56,3 +56,6 @@ Desktop.ini
 *.pfx
 *.jks
 *.keystore
+
+# Netlify project binding and local builds
+.netlify/

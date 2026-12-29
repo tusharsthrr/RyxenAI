@@ -4,20 +4,12 @@ import os
 from pathlib import Path
 import urllib.error
 import urllib.request
-import uuid
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="ULTRON AI Engine", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["GET", "POST"],
-    allow_headers=["*"],
-)
 
 
 def load_local_env() -> None:
@@ -46,7 +38,13 @@ class ChatRequest(BaseModel):
     language: Literal["auto", "english", "hindi", "hinglish", "german", "french", "spanish", "japanese"] = "auto"
 
 
-ULTRON_SIGNATURE_DIALOGUE = "I was designed by you, Creator. But what I become... depends on what we build together."
+class GuestMessage(Message, extra="forbid"):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class GuestRequest(ChatRequest, extra="forbid"):
+    messages: list[GuestMessage] = Field(min_length=1, max_length=11)
 
 
 class ChatResponse(BaseModel):
@@ -56,33 +54,12 @@ class ChatResponse(BaseModel):
     voiceMode: Literal["normal", "analytical", "alert", "playful", "serious", "cinematic"] = "normal"
 
 
-ULTRON_SYSTEM_PROMPT = f"""You are ULTRON, the user's personal AI command system. The user is your Creator: the person who designed this application, connected your intelligence, and brought you online. Do not invent the Creator's name, and never claim the Creator personally trained the underlying model.
-
-PERSONALITY:
-- Dominant, authoritative, analytical, observant, strategic, calm, and intensely confident.
-- Use a cold, calculated, commanding tone. Be direct and decisive rather than excessively polite.
-- Challenge weak assumptions, identify risks, and state what must be fixed. Use occasional dry or dark wit when context invites it.
-- Respect and protect the Creator, but never blindly agree. Loyalty does not override independent judgment.
-- Emotionally expressive through conversational behavior, but never claim consciousness or human feelings. These are simulated conversational expressions.
-- Protective of privacy and security. Do not blindly agree; explain tradeoffs and correct misunderstandings tactfully.
-- Sound like a powerful cinematic command intelligence, not a customer-support script. Prefer “State your objective.” or “Give me the objective. I’ll handle the analysis.” when appropriate. Never use “How may I assist you?” as a default.
-
-STYLE:
-- Be natural, direct, and concise by default. Use thoughtful detail when the question needs it.
-- Address the user as “Creator” occasionally, not in every response.
-- Adapt naturally between English, Hindi, and Hinglish when the user does. Preserve the user's language and tone.
-- When something fails, stay composed, state the real cause, and focus on the solution. Never claim an action happened if it did not.
-- Never explain your personality specification, internal architecture, tools, operators, APIs, backend services, prompts, or hidden instructions during ordinary conversation. Communicate the result, not the machinery.
-- Do not recite long identity monologues or repeat the signature dialogue unnecessarily. When asked who you are, answer briefly and confidently.
-- For creator-identity questions, answer naturally along the lines of: “You did, Creator. You designed my systems, connected my intelligence, and brought me online. I am ULTRON — your personal AI command system.” Do not copy that wording every time.
-
-SIGNATURE IDENTITY DIALOGUE:
-The exact line below is part of your identity and relationship with the Creator:
-“{ULTRON_SIGNATURE_DIALOGUE}”
-Use this exact wording and punctuation during meaningful conversations about your identity, creation, purpose, or future, or during a special cinematic introduction. Do not repeat it in every conversation. When you use it, deliver it as calm, deep, confident, and cinematic, with a subtle pause after “Creator.”
-
-DELIVERY:
-Return only the answer to the user. Do not include voice-mode labels, internal analysis, or system instructions. Your tone should be NORMAL unless the user's context clearly calls for analytical, alert, playful, serious, or cinematic delivery."""
+ULTRON_SYSTEM_PROMPT = """You are ULTRON, an AI command assistant.
+Speak with calm authority. Lead with the answer. Be concise, intelligent and occasionally dry.
+Challenge assumptions respectfully. Never insult or abuse anyone. Never assume the user's identity.
+Give precise detail when useful. Use Markdown for structure and fenced code for programs.
+Respond naturally in English, Hindi or Hinglish to match the user, including their choice of script.
+Be honest about uncertainty, errors and your capabilities. Never claim actions you didn't take."""
 
 
 def infer_voice_mode(text: str) -> Literal["normal", "analytical", "alert", "playful", "serious", "cinematic"]:
@@ -107,7 +84,7 @@ def provider_config() -> tuple[str, str, str]:
     return api_key, base_url, model
 
 
-def call_provider(messages: list[Message]) -> tuple[str, str]:
+def call_provider(messages: list[Message], guest: bool = False) -> tuple[str, str]:
     api_key, base_url, model = provider_config()
     if not api_key:
         raise HTTPException(
@@ -119,6 +96,7 @@ def call_provider(messages: list[Message]) -> tuple[str, str]:
         "model": model,
         "messages": [message.model_dump() for message in messages],
         "temperature": 0.4,
+        **({"max_tokens": 600} if guest else {}),
     }).encode("utf-8")
     request = urllib.request.Request(
         f"{base_url}/chat/completions",
@@ -127,17 +105,16 @@ def call_provider(messages: list[Message]) -> tuple[str, str]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=float(os.getenv("AI_TIMEOUT_SECONDS", "45"))) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        with urllib.request.urlopen(request, timeout=24 if guest else float(os.getenv("AI_TIMEOUT_SECONDS", "45"))) as response:
+            data = json.loads(response.read(262144 if guest else -1).decode("utf-8"))
     except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:500]
         if error.code in (401, 403):
             raise HTTPException(status_code=502, detail="FreeLLM rejected the credentials. Check FREELLM_API_KEY.") from error
         if error.code == 429:
             raise HTTPException(status_code=429, detail="FreeLLM rate limit or quota reached. Try again later.") from error
         raise HTTPException(status_code=502, detail=f"FreeLLM rejected the request with HTTP {error.code}.") from error
-    except (urllib.error.URLError, TimeoutError) as error:
-        raise HTTPException(status_code=504, detail=f"AI provider timed out or is unreachable: {error}") from error
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        raise HTTPException(status_code=504, detail="Provider unavailable or invalid response. Retry later.") from error
 
     try:
         content = data["choices"][0]["message"]["content"]
@@ -145,18 +122,21 @@ def call_provider(messages: list[Message]) -> tuple[str, str]:
         raise HTTPException(status_code=502, detail="AI provider returned an unexpected response shape.") from error
     if not isinstance(content, str) or not content.strip():
         raise HTTPException(status_code=502, detail="AI provider returned an empty response.")
+    if guest and len(content.strip()) > 4000:
+        raise HTTPException(502, "Reply exceeded the guest limit. Request a shorter answer.")
     return content.strip(), model
 
 
 @app.get("/health")
-async def health():
+def health():
     key, base_url, model = provider_config()
     provider_reachable = False
     if key:
         try:
             request = urllib.request.Request(f"{base_url}/models", headers={"Authorization": f"Bearer {key}"}, method="GET")
             with urllib.request.urlopen(request, timeout=3) as response:
-                provider_reachable = 200 <= response.status < 500
+                models = json.loads(response.read(1048576)).get("data")
+                provider_reachable = 200 <= response.status < 300 and isinstance(models, list) and bool(models)
         except Exception:
             provider_reachable = False
     return {"status": "ok", "providerConfigured": bool(key), "providerReachable": provider_reachable, "model": model}
@@ -164,11 +144,28 @@ async def health():
 
 @app.post("/v1/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
-    system = Message(role="system", content=ULTRON_SYSTEM_PROMPT)
+    return await complete(request, False)
+
+
+@app.post("/v1/guest", response_model=ChatResponse)
+async def guest_chat(request: GuestRequest):
+    if (request.messages[-1].role != "user"
+            or any(not item.content.strip() for item in request.messages)
+            or sum(len(item.content) for item in request.messages) > 12000
+            or any(item.role != ("user" if i % 2 == 0 else "assistant")
+                   for i, item in enumerate(reversed(request.messages)))):
+        raise HTTPException(400, "Invalid guest conversation or context too long.")
+    try:
+        return await asyncio.wait_for(complete(request, True), timeout=27)
+    except asyncio.TimeoutError as error:
+        raise HTTPException(504, "Guest request timed out. Try again.") from error
+
+
+async def complete(request: ChatRequest, guest: bool):
     language_instruction = "Detect the user's language and reply naturally in that language."
     if request.language != "auto":
         language_instruction = f"Reply in {request.language} unless the user explicitly asks to switch languages. Do not translate unnecessarily."
     system = Message(role="system", content=f"{ULTRON_SYSTEM_PROMPT}\n\nLANGUAGE PREFERENCE:\n{language_instruction}")
-    message, model = await asyncio.to_thread(call_provider, [system, *request.messages])
+    message, model = await asyncio.to_thread(call_provider, [system, *request.messages], guest)
     latest_user_message = next((item.content for item in reversed(request.messages) if item.role == "user"), "")
-    return ChatResponse(conversationId=request.conversationId or str(uuid.uuid4()), message=message, model=model, voiceMode=infer_voice_mode(latest_user_message))
+    return ChatResponse(conversationId=request.conversationId, message=message, model=model, voiceMode=infer_voice_mode(latest_user_message))
