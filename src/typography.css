@@ -1,0 +1,130 @@
+:root {
+  --display:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter Variable', 'Inter', system-ui, sans-serif;
+  --text:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'Inter', system-ui, sans-serif;
+  --small: clamp(0.8125rem, 0.77rem + 0.13vw, 0.875rem);
+  --ui: clamp(0.875rem, 0.82rem + 0.17vw, 0.975rem);
+  --body: clamp(1rem, 0.95rem + 0.2vw, 1.125rem);
+  --title: clamp(1.5rem, 1.25rem + 0.75vw, 2rem);
+  --hero: clamp(2rem, 1.4rem + 2.1vw, 3.625rem);
+  font-family: var(--text);
+  font-optical-sizing: auto;
+  font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+body {
+  font-size: var(--ui);
+  line-height: 1.5;
+  letter-spacing: -0.012em;
+}
+button,
+input,
+textarea,
+select,
+option,
+dialog {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+button,
+label {
+  font-weight: 510;
+}
+strong {
+  font-weight: 600;
+}
+input,
+textarea,
+select,
+option {
+  font-weight: 400;
+}
+h1,
+h2,
+.brand,
+.heading,
+strong.mobile,
+.boot strong,
+article > strong:first-child {
+  font-family: var(--display);
+  font-weight: 630;
+  letter-spacing: -0.028em;
+  line-height: 1.18;
+}
+h1,
+h2 {
+  font-size: var(--title);
+  text-wrap: balance;
+}
+.welcome h1 {
+  font-size: var(--hero);
+  letter-spacing: -0.032em;
+  line-height: 1.09;
+  font-weight: 600;
+}
+.brand,
+.heading,
+strong.mobile {
+  font-size: clamp(1.125rem, 1rem + 0.36vw, 1.375rem);
+}
+.boot strong {
+  font-size: var(--hero);
+}
+h3,
+.privacy,
+.status,
+.tools label,
+.auth label,
+.actions,
+.settings p,
+.workspace p,
+.auth p,
+.suggestions,
+.code button {
+  font-size: var(--small);
+}
+h3 {
+  font-weight: 580;
+}
+footer {
+  font-size: clamp(0.75rem, 0.71rem + 0.12vw, 0.8125rem);
+}
+.welcome p,
+textarea,
+input:not([type='checkbox']),
+select,
+article,
+.bubble {
+  font-size: var(--body);
+}
+article,
+.bubble {
+  line-height: 1.65;
+  letter-spacing: -0.009em;
+}
+article h2 {
+  font-size: 1.28em;
+}
+article h3 {
+  font-size: 1.1em;
+}
+article strong {
+  font-weight: 650;
+}
+article > strong:first-child {
+  font-size: 1.05em;
+}
+pre,
+code,
+kbd,
+samp {
+  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  letter-spacing: normal;
+  font-size: 0.91em;
+}
+pre code {
+  font-size: inherit;
+}

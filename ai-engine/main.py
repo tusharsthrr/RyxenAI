@@ -1,6 +1,8 @@
 import asyncio
 import json
 import os
+import time
+from fastapi.responses import StreamingResponse
 from pathlib import Path
 import urllib.error
 import urllib.request
@@ -9,7 +11,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="ULTRON AI Engine", version="1.0.0")
+app = FastAPI(title="RyxenAI Engine", version="1.0.0")
 
 
 def load_local_env() -> None:
@@ -35,6 +37,7 @@ class Message(BaseModel):
 class ChatRequest(BaseModel):
     conversationId: str = Field(min_length=1, max_length=120)
     messages: list[Message] = Field(min_length=1, max_length=50)
+    stream: bool = False
     language: Literal["auto", "english", "hindi", "hinglish", "german", "french", "spanish", "japanese"] = "auto"
 
 
@@ -54,7 +57,7 @@ class ChatResponse(BaseModel):
     voiceMode: Literal["normal", "analytical", "alert", "playful", "serious", "cinematic"] = "normal"
 
 
-ULTRON_SYSTEM_PROMPT = """You are ULTRON, an AI command assistant.
+RYXEN_SYSTEM_PROMPT = """You are RyxenAI, a precise, strategic personal assistant.
 Speak with calm authority. Lead with the answer. Be concise, intelligent and occasionally dry.
 Challenge assumptions respectfully. Never insult or abuse anyone. Never assume the user's identity.
 Give precise detail when useful. Use Markdown for structure and fenced code for programs.
@@ -84,7 +87,38 @@ def provider_config() -> tuple[str, str, str]:
     return api_key, base_url, model
 
 
-def call_provider(messages: list[Message], guest: bool = False) -> tuple[str, str]:
+def events(response, guest, voice):
+    deadline = time.monotonic() + (26 if guest else 46)
+    length = 0
+    try:
+        with response:
+            for _ in range(16000):
+                line = response.readline(65537)
+                if not line or len(line) > 65536 or time.monotonic() > deadline:
+                    break
+                if not line.startswith(b"data:"):
+                    continue
+                raw = line[5:].strip()
+                if raw == b"[DONE]":
+                    if length:
+                        yield json.dumps({"done": True, "voiceMode": voice}) + "\n"
+                        return
+                    break
+                choices = json.loads(raw).get("choices")
+                if not choices:
+                    continue
+                text = choices[0].get("delta", {}).get("content")
+                if text:
+                    length += len(text)
+                    if length > (4000 if guest else 12000):
+                        break
+                    yield json.dumps({"delta": text}) + "\n"
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    yield json.dumps({"detail": "Incomplete or oversized response. Please retry."}) + "\n"
+
+
+def call_provider(messages: list[Message], guest: bool = False, stream: bool = False):
     api_key, base_url, model = provider_config()
     if not api_key:
         raise HTTPException(
@@ -94,6 +128,7 @@ def call_provider(messages: list[Message], guest: bool = False) -> tuple[str, st
 
     payload = json.dumps({
         "model": model,
+        **({"stream": True} if stream else {}),
         "messages": [message.model_dump() for message in messages],
         "temperature": 0.4,
         **({"max_tokens": 600} if guest else {}),
@@ -105,7 +140,10 @@ def call_provider(messages: list[Message], guest: bool = False) -> tuple[str, st
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=24 if guest else float(os.getenv("AI_TIMEOUT_SECONDS", "45"))) as response:
+        response = urllib.request.urlopen(request, timeout=24 if guest else float(os.getenv("AI_TIMEOUT_SECONDS", "45")))
+        if stream and response.headers.get_content_type() == "text/event-stream":
+            return StreamingResponse(events(response, guest, infer_voice_mode(messages[-1].content)), media_type="application/x-ndjson")
+        with response:
             data = json.loads(response.read(262144 if guest else -1).decode("utf-8"))
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
@@ -165,7 +203,10 @@ async def complete(request: ChatRequest, guest: bool):
     language_instruction = "Detect the user's language and reply naturally in that language."
     if request.language != "auto":
         language_instruction = f"Reply in {request.language} unless the user explicitly asks to switch languages. Do not translate unnecessarily."
-    system = Message(role="system", content=f"{ULTRON_SYSTEM_PROMPT}\n\nLANGUAGE PREFERENCE:\n{language_instruction}")
-    message, model = await asyncio.to_thread(call_provider, [system, *request.messages], guest)
+    system = Message(role="system", content=f"{RYXEN_SYSTEM_PROMPT}\n\nLANGUAGE PREFERENCE:\n{language_instruction}")
+    result = await asyncio.to_thread(call_provider, [system, *request.messages], guest, request.stream)
+    if isinstance(result, StreamingResponse):
+        return result
+    message, model = result
     latest_user_message = next((item.content for item in reversed(request.messages) if item.role == "user"), "")
     return ChatResponse(conversationId=request.conversationId, message=message, model=model, voiceMode=infer_voice_mode(latest_user_message))

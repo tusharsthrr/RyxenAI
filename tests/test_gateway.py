@@ -39,6 +39,14 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.server.payload = data
+        if data.get('stream'):
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            for token in ['Hello', ' world']:
+                self.wfile.write(b'data: ' + json.dumps({'choices':[{'delta':{'content':token}}]}).encode() + b'\n\n')
+            self.wfile.write(b'data: [DONE]\n\n')
+            return
         content = 'x' * 4001 if data['messages'][-1]['content'] == 'long' else '**fixture**'
         self.respond({'choices': [{'message': {'content': content}}]})
 
@@ -93,6 +101,12 @@ class Gateway(unittest.TestCase):
         account = dict(name='Test', username='tester', email='test@example.invalid', password='test-secret-123')
         self.assertEqual(self.request('/auth/register', account)[0], 201)
         self.assertEqual(self.request('/chat', data)[0], 200)
+        req = Request(self.base + '/chat', data=json.dumps(dict(data, stream=True)).encode(),
+                      headers={'Content-Type': 'application/json'})
+        with self.client.open(req, timeout=8) as response:
+            events = [json.loads(line) for line in response]
+            self.assertEqual([event['delta'] for event in events[:-1]], ['Hello', ' world'])
+            self.assertTrue(events[-1]['done'])
         self.assertEqual(self.request('/auth/logout', {})[0], 200)
         self.assertEqual(self.request('/auth/session')[0], 401)
         self.assertEqual(self.request('/chat', data)[0], 401)

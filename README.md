@@ -1,197 +1,147 @@
-# ULTRON
+<div align="center">
+  <img src="assets/ryxen.svg" width="74" alt="RyxenAI logo">
+  <h1>RyxenAI</h1>
+  <p><strong>Intelligence. Unleashed.</strong></p>
+  <p><a href="https://ryxenai.netlify.app/">Launch RyxenAI ↗</a> · <a href="#gallery">Gallery</a> · <a href="#local-setup">Local setup</a> · <a href="https://tusharsthrr.netlify.app/">Developer portfolio</a></p>
+</div>
 
-An advanced AI-powered personal command system.
+![RyxenAI welcome screen in dark mode](docs/screenshots/ryxenai-welcome.webp)
 
-**[Launch ULTRON ↗](https://ultron-tushar.netlify.app/)** · [Interface](#interface) · [Run locally](#installation-and-startup) · [Hosted architecture](#netlify-deployment) · [Portfolio](https://tusharsthrr.netlify.app/)
+RyxenAI is a personal AI workspace for answering questions, comparing sources and drafting text. Start a temporary chat without an account, or sign in to organize conversations and keep reusable notes in your browser.
 
-![ULTRON command center with the segmented power core and guest composer](docs/screenshots/ultron-command-center.webp)
+## Inside the workspace
 
-## Interface
-
-Start typing without signing in. The core tracks connection, dictation, processing and spoken replies. Choose **Save this chat** to keep a temporary conversation in this browser.
-
-![A real guest conversation about planning a meteor shower photo shoot](docs/screenshots/ultron-conversation.webp)
-
-| Startup | Session history |
+| Workflow | What you can do |
 | --- | --- |
-| ![Boot sequence](docs/screenshots/ultron-boot.webp) | ![Browser-local session history](docs/screenshots/ultron-history.webp) |
-| **Sign in** | **Registration** |
-| ![Sign-in dialog](docs/screenshots/ultron-login.webp) | ![Create account](docs/screenshots/ultron-registration.webp) |
+| Chat | Stream a reply, stop receiving it, retry, regenerate or edit a prompt into a separate branch. Copy code and export responses as Markdown. |
+| Read | Render Markdown tables, equations and highlighted code. Use the browser's speech engine to read replies aloud. |
+| Compose | Dictate a prompt, choose a language or insert a small text, code or CSV file into your draft for review before sending. |
+| Organize | Search, pin, rename and delete saved chats. Choose individual notes from Memory to add to a prompt. |
+| Source research | Paste sources separated by `---` on its own line. Generate a plan, optionally review evidence and export a report. Check generated references against the original passages. |
+| Writing agent | Set an objective and instructions. Budget two or three model requests for planning, drafting and review. Pause between steps, cancel or resume from a saved checkpoint. |
 
-### Mobile and voice
+![A real conversation about photographing a meteor shower](docs/screenshots/ryxenai-conversation.webp)
+
+## Gallery
+
+Captured from the running local application with a disposable account and sample inputs. Select an image for a closer look.
+
+| Source research | Writing agent |
+| --- | --- |
+| ![Source comparison](docs/screenshots/ryxenai-research.webp) | ![Writing task](docs/screenshots/ryxenai-agent.webp) |
+| **Memory** | **Voice and settings** |
+| ![Reusable notes](docs/screenshots/ryxenai-memory.webp) | ![Voice preferences](docs/screenshots/ryxenai-voice-settings.webp) |
+| **Light appearance** | **Conversation history** |
+| ![Light theme](docs/screenshots/ryxenai-light.webp) | ![Saved chats](docs/screenshots/ryxenai-history.webp) |
+| **Sign in** | **Registration** |
+| ![Login](docs/screenshots/ryxenai-login.webp) | ![Registration](docs/screenshots/ryxenai-register.webp) |
 
 <p align="center">
-  <img width="36%" src="docs/screenshots/ultron-mobile.webp" alt="Mobile guest view">
-  <img width="36%" src="docs/screenshots/ultron-mobile-chat.webp" alt="Mobile conversation">
+  <img width="31%" src="docs/screenshots/ryxenai-mobile.webp" alt="Phone welcome screen">
+  &nbsp;
+  <img width="31%" src="docs/screenshots/ryxenai-mobile-chat.webp" alt="Phone conversation">
 </p>
 
-![Voice playback and system settings](docs/screenshots/ultron-voice-settings.webp)
+<details>
+<summary>Startup screen</summary>
 
-Captured in Edge with the local stack and FreeLLMAPI. The history example uses a disposable test account.
+![RyxenAI opening the workspace](docs/screenshots/ryxenai-boot.webp)
 
-## Project overview
+</details>
 
-ULTRON is a browser-based command centre. Locally it runs with a React interface, a Java API gateway, and a Python AI engine that connects to an OpenAI-compatible model provider.
+## Architecture
 
-## Features
-
-- Account registration, login, and logout through the Java gateway.
-- AI chat with browser-local conversation history.
-- Browser speech recognition and speech synthesis where supported.
-- Language preference selection for supported chat languages.
-- Service and model-provider health status.
-- Guest-first chat, a collapsible session rail, mobile history drawer, and optional system settings.
-
-## Technology stack
-
-- Frontend: React, TypeScript, Vite, React Router, Framer Motion.
-- Java backend: Java 21+ JDK and the JDK HTTP server/API client (no build tool required).
-- AI engine: Python, FastAPI, Uvicorn, and Pydantic.
-- Model gateway: configurable OpenAI-compatible chat completions API.
-
-## Local architecture
+The same React and TypeScript client runs in both environments. Vite builds the static application. The client calls relative `/api` endpoints and reads newline-delimited JSON for streamed replies.
 
 ```text
-Browser (React / Vite)
-        | /api/* (Vite development proxy)
-        v
-Java API gateway :8080
-        | /v1/chat or /v1/guest
-        v
-FastAPI AI engine :8000
-        | /chat/completions
-        v
-OpenAI-compatible model provider
+Browser  ·  React, TypeScript, CSS, Web Speech
+   │
+   ├─ Local   → Vite proxy → Java gateway → FastAPI → OpenAI-compatible provider
+   │
+   └─ Hosted  → Netlify Functions → OpenAI
+                        └─ Netlify Database · accounts, sessions and request limits
 ```
 
-The Java gateway handles local account endpoints and protects account chat with a session cookie. The Python service sends model requests to the configured provider. In development, Vite proxies `/api` requests to the Java gateway.
+The interface uses the native Apple system font where available and self-hosted [Inter](assets/Inter-LICENSE.txt) elsewhere. React Markdown, remark-gfm, KaTeX and React Syntax Highlighter handle rich responses.
 
-## Folder structure
+## Local setup
 
-```text
-.
-├── ai-engine/                 # FastAPI AI engine
-├── backend-java/              # Java gateway and run instructions
-├── src/                       # React application and API client
-├── .env.example               # Safe environment-variable template
-├── index.html                 # Vite application entry
-├── package.json               # Frontend scripts and dependencies
-└── vite.config.ts             # Vite configuration and API proxy
-```
-
-Local runtime data and generated files (including `.runtime/`, `dist/`, and Python caches) are excluded from Git.
-
-## Prerequisites
-
-- Node.js and npm.
-- Java 21 or newer JDK (`java` and `javac`).
-- Python 3.9 or newer and `pip` (the Windows Python launcher `py` is used below).
-- An account/API key and endpoint for an OpenAI-compatible model provider.
-
-## Installation and startup
-
-Run each service in its own PowerShell terminal from the project root.
-
-### Environment variables
-
-Create a local environment file from the safe template, then edit `.env` and set your provider key:
+Install Node.js 22.12+ with npm, a JDK 21+ and Python 3.11+. You also need a running OpenAI-compatible service with model listing and chat completions. Run these commands in PowerShell.
 
 ```powershell
-Copy-Item .env.example .env
-```
-
-`.env` is intentionally ignored by Git. Set `FREELLM_API_KEY` to your own provider key in that file. Do not put provider credentials in Vite variables or frontend code.
-
-### Python AI engine
-
-```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-py -m pip install -r ai-engine\requirements.txt
-py -m uvicorn main:app --app-dir ai-engine --host 127.0.0.1 --port 8000
-```
-
-The engine loads the root `.env` file. Its health endpoint is `http://127.0.0.1:8000/health`.
-
-### Java backend
-
-In another terminal:
-
-```powershell
-New-Item -ItemType Directory -Force .runtime\java | Out-Null
-javac -d .runtime\java backend-java\src\main\java\com\ultron\BackendGateway.java
-java -cp .runtime\java com.ultron.BackendGateway
-```
-
-The gateway listens on `http://127.0.0.1:8080` by default. It stores local account records in `.runtime/auth/users.db`; this runtime data is excluded from Git.
-
-### Frontend
-
-In another terminal:
-
-```powershell
+git clone https://github.com/tusharsthrr/RyxenAI.git
+cd RyxenAI
 npm ci
-npm run dev
+python -m venv .venv
+.venv\Scripts\python -m pip install -r ai-engine/requirements.txt
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Open the local URL printed by Vite (normally `http://127.0.0.1:5173`).
+Set the local provider details in `.env`. Start each service in its own terminal from the repository root.
 
-## API and model gateway configuration
-
-The engine reads the root `.env`. Java reads process environment variables only. Set Java overrides in the terminal that starts the gateway.
-
-| Variable | Purpose | Default |
-| --- | --- | --- |
-| `FREELLM_API_KEY` | Provider credential; required for model requests | — |
-| `FREELLM_BASE_URL` | OpenAI-compatible provider API base URL | `http://localhost:3001/v1` |
-| `FREELLM_MODEL` | Model name sent to the provider | `auto` |
-| `AI_TIMEOUT_SECONDS` | Provider request timeout | `45` |
-| `AI_ENGINE_URL` | URL used by the Java gateway for FastAPI | `http://127.0.0.1:8000` |
-| `JAVA_PORT` | Java gateway listening port | `8080` |
-
-The frontend uses `/api` by default. The Vite development proxy forwards it to the Java gateway at `http://127.0.0.1:8080`.
-
-## Authentication
-
-Registration and login are implemented in the Java gateway. Passwords are stored as salted PBKDF2 hashes, and the gateway uses an HTTP-only session cookie. The account database is local runtime data, and active sessions are held in memory. No JWT-based authentication is implemented.
-
-## Local guest chat and history
-
-Start the configured provider before testing. Online requires the gateway, engine and a successful provider `GET /models` with a nonempty data list. A successful health check cannot guarantee completion quota. If the provider lacks model listing, the UI stays offline but you can still submit.
-
-- Guests use `POST /api/guest/chat`. The Java gateway forwards only to `/v1/guest`. Account chat stays at `POST /api/chat` and requires an authenticated session.
-- Set `$env:GUEST_PER_MINUTE='5'` and `$env:GUEST_PER_DAY='20'` before starting Java to override the defaults. Zero disables guest access. Attempts count even on errors. Rolling windows use the direct peer address, so Vite clients share a loopback budget. Restarting Java resets the counters and sessions.
-- Guest requests are limited to 48 KiB, 11 alternating messages, 4,000 characters per message and 12,000 characters of context. Generation requests specify 600 tokens. The engine rejects oversized provider bodies or replies over 4,000 characters. The engine deadline is 27 seconds and the gateway waits up to 30 seconds.
-- Guest text lives in page memory and disappears on clear or reload. Messages are sent to the configured model provider, whose own retention rules apply. Browser dictation may also use an external service. Microphone access requires a click. Playback starts disabled.
-- **Save this chat** opens account access and adds the active thread once on success. Header sign-in alone leaves an existing temporary thread unsaved. New signed-in chats save automatically after successful replies. The latest 30 conversations are stored under the username in this browser profile and origin. Logout clears the interface and invalidates the cookie. Local data remains readable to anyone with profile or developer-tools access. There is no cross-device sync.
-
-## Netlify deployment
-
-The production build runs `npm run build` on Node 22 and serves `dist` with SPA fallback. The same React app calls a same-origin Netlify Function at `/api/*`. No CORS allowlist or browser provider key is needed.
-
-- **Inference** uses the OpenAI SDK with Netlify AI Gateway credentials injected at runtime. The default model is `gpt-4o-mini`. Health is based on a short inference probe cached for up to five minutes. Generation and probes consume credits.
-- **Accounts** use Netlify Database (Postgres), salted scrypt password hashes and secure, HTTP-only sessions expiring after 24 hours. Schema migrations live in `netlify/database/migrations/`. Local development credentials are separate. Transcripts remain browser-local.
-- **Usage** defaults to 5 guest requests per minute per IP and 20 per UTC day, with a shared daily ceiling of 100 chat requests across accounts and guests. The hosted service uses fixed windows. Set `GUEST_PER_DAY`, `CHAT_PER_DAY` or `ULTRON_MODEL` in Netlify’s Functions environment to override defaults. No local FreeLLMAPI key or loopback address is required in production.
-- **Scope** is a public demo. Email ownership verification, password recovery, and cross-device history are not implemented. Use a unique password. Avoid sensitive prompts. Review usage, account retention and abuse controls before increasing traffic.
-
-## Verification
-
-Run from the repository root after installing the dependencies above.
+**1. Python engine**
 
 ```powershell
-npm run lint
-npm run build
-python -m unittest discover -s tests -v
+.venv\Scripts\python -m uvicorn main:app --app-dir ai-engine --host 127.0.0.1 --port 8000
 ```
 
-The integration tests compile Java and start isolated loopback services with a temporary account store and a deterministic provider fixture. They do not use the configured provider key. Verify real generation separately by sending a guest message through Vite.
+**2. Java gateway**
 
-## Local stack release blockers
+```powershell
+New-Item -ItemType Directory -Force .runtime/java | Out-Null
+javac -d .runtime/java backend-java/src/main/java/com/ultron/BackendGateway.java
+java -cp .runtime/java com.ultron.BackendGateway
+```
 
-Keep these services on loopback. Do not expose FastAPI directly. The browser must reach it through Java. Vite is a development server. Never commit provider credentials, local account data or private keys.
+**3. Web client**
 
-Before public use, isolate and authenticate service traffic, require HTTPS and secure expiring cookies, replace the flat-file account store and regex request parser, add CSRF protection and abuse controls for registration and account chat, and implement shared quotas with trusted client attribution. The local limiter cannot enforce a production spending cap. Move history to authenticated server storage before promising confidential account isolation on shared devices or sync. Review provider retention, speech privacy and timeout handling before release.
+```powershell
+npm run dev -- --host 127.0.0.1
+```
 
-## Developer
+Open [the local workspace](http://127.0.0.1:5173/) and check [API health](http://127.0.0.1:5173/api/health). On macOS or Linux use `.venv/bin/python`, `cp -n .env.example .env` and `mkdir -p .runtime/java`.
 
-Built by [Tushar Kumar Suthar](https://github.com/tusharsthrr) · [Developer portfolio](https://tusharsthrr.netlify.app/)
+### Configuration
+
+| Scope | Variables | Purpose |
+| --- | --- | --- |
+| Python · root `.env` | `FREELLM_API_KEY`, `FREELLM_BASE_URL`, `FREELLM_MODEL` | Backend credential, provider base URL including `/v1` and model identifier. |
+| Python | `AI_TIMEOUT_SECONDS` | Account request timeout in seconds, default 45. |
+| Java · process environment | `JAVA_PORT`, `AI_ENGINE_URL` | Defaults to port 8080 and `http://127.0.0.1:8000`. Adjust the Vite proxy if changing the gateway port. |
+| Java · process environment | `GUEST_PER_MINUTE`, `GUEST_PER_DAY` | Guest request limits. Java does not read the root `.env`. |
+| Browser | `VITE_API_BASE_URL` | Optional public API prefix. Defaults to `/api`. Never put credentials in Vite variables. |
+| Netlify Functions | `OPENAI_API_KEY`, `ULTRON_MODEL` | Server-only API key and optional model override. The default is `gpt-4o-mini`. The existing variable name is retained for compatibility. |
+| Netlify Functions | `GUEST_PER_DAY`, `CHAT_PER_DAY` | Daily guest and site allowances, defaulting to 20 and 100. |
+
+Netlify builds with `npm run build`, publishes `dist` and serves `netlify/functions/api.mts` under `/api/*`. Hosted accounts require Netlify Database with the migrations in this repository. The hosted deployment runs independently of the local Java and Python services.
+
+## Privacy and limits
+
+- Messages, inserted file text and selected notes are sent to the configured model provider when submitted. Avoid sensitive information. Speech recognition may use a browser vendor's online service.
+- Hosted passwords use salted scrypt hashes. Local passwords use PBKDF2. Session cookies are HTTP-only. Local and hosted accounts are separate.
+- Signed-in history retains up to 30 chats in browser storage. Notes and one checkpoint per workspace also stay on that browser profile and origin. Signing out does not erase local data. A hostname change requires a fresh sign-in and cannot transfer browser storage.
+- Guest chats are temporary. Model requests consume provider quota even if the browser stops receiving a response. Closing a workspace stops its foreground workflow.
+- The layout adapts to phones, tablets and desktops. Browser speech support and installed voices vary. Dictation needs microphone permission and HTTPS or localhost. Automated checks use Edge with desktop and emulated mobile viewports.
+
+## Project map
+
+| Path | Contents |
+| --- | --- |
+| [src](src/) | Interface, typography, speech, response rendering and workflows |
+| [assets](assets/) | Logo, manifest and font license |
+| [ai-engine](ai-engine/) | Python provider adapter |
+| [backend-java](backend-java/) | Local gateway and authentication |
+| [netlify](netlify/) | Hosted API and database migrations |
+| [tests](tests/) | Isolated gateway and browser regression tests |
+
+### Checks
+
+Run `npm run build` for type checking and bundling. With the Python environment active, run `python -m unittest discover -s tests` for isolated API checks. With Vite running and Edge installed, run `npm run test:typography` for responsive UI checks using local fixtures.
+
+### Planned work
+
+Live web retrieval, automatic citation verification, provider selection, cross-device chat sync, PDF and image analysis, full-duplex voice and persistent background workers remain future work.
+
+---
+
+Built by [Tushar Kumar Suthar](https://github.com/tusharsthrr) · [Portfolio](https://tusharsthrr.netlify.app/)

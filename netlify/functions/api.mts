@@ -13,7 +13,7 @@ const random = () => randomBytes(32).toString('hex')
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 const cookie = '__Host-ultron'
 const languages = ['auto', 'english', 'hindi', 'hinglish', 'german', 'french', 'spanish', 'japanese']
-const prompt = `You are ULTRON, an AI command assistant.
+const prompt = `You are RyxenAI, a precise, strategic personal assistant.
 Speak with calm authority. Lead with the answer. Be concise, intelligent and occasionally dry.
 Challenge assumptions respectfully. Never insult or abuse anyone. Never assume the user's identity.
 Give precise detail when useful. Use Markdown for structure and fenced code for programs.
@@ -24,7 +24,11 @@ function json(data: unknown, status = 200, token?: string) {
   if (token !== undefined)
     headers.set(
       'Set-Cookie',
-      cookie + '=' + token + '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=' + (token ? 86400 : 0),
+      cookie +
+        '=' +
+        token +
+        '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=' +
+        (token ? 86400 : 0),
     )
   return Response.json(data, { status, headers })
 }
@@ -79,7 +83,7 @@ async function handle(req: Request, context: Context) {
     (req.headers.has('origin') && req.headers.get('origin') !== origin) ||
     !req.headers.get('content-type')?.startsWith('application/json')
   )
-    return error(403, 'Use the ULTRON app to submit requests.')
+    return error(403, 'Use the RyxenAI app to submit requests.')
   if (pathname === '/api/auth/logout') {
     await sql`DELETE FROM sessions WHERE digest=${digest} OR expires_at<=now()`
     return json({ ok: true }, 200, '')
@@ -177,26 +181,65 @@ async function handle(req: Request, context: Context) {
     language === 'auto'
       ? 'Match the user’s language.'
       : 'Reply in ' + language + ' unless explicitly asked to switch.'
-  const result = await client().chat.completions.create(
-    {
-      model: model(),
-      max_completion_tokens: guest ? 600 : 1200,
-      temperature: 0.4,
-      messages: [{ role: 'system', content: prompt + '\n' + instruction }, ...turns],
-    },
-    { timeout: guest ? 24000 : 44000 },
-  )
+  const params = {
+    model: model(),
+    max_completion_tokens: guest ? 600 : 1200,
+    temperature: 0.4,
+    messages: [{ role: 'system' as const, content: prompt + '\n' + instruction }, ...turns],
+  }
+  const options = { timeout: guest ? 24000 : 44000, signal: req.signal }
+  if (body.stream === true) {
+    const stream = await client().chat.completions.create({ ...params, stream: true }, options)
+    const encoder = new TextEncoder()
+    const line = (data: unknown) => encoder.encode(JSON.stringify(data) + '\n')
+    const response = new ReadableStream({
+      async start(controller) {
+        let length = 0,
+          finished = false
+        try {
+          for await (const chunk of stream) {
+            const choice = chunk.choices[0]
+            const delta = choice?.delta.content
+            if (choice?.finish_reason === 'stop') finished = true
+            if (!delta) continue
+            length += delta.length
+            if (length > (guest ? 4000 : 12000)) break
+            controller.enqueue(line({ delta }))
+          }
+          if (!finished || !length || length > (guest ? 4000 : 12000)) throw new Error()
+          controller.enqueue(line({ done: true, voiceMode: voiceMode(messages.at(-1).content) }))
+        } catch {
+          if (stream.controller.signal.aborted) return
+          controller.enqueue(line({ detail: 'Incomplete response. Please retry.' }))
+        } finally {
+          if (controller.desiredSize !== null) controller.close()
+        }
+      },
+      cancel() {
+        stream.controller.abort()
+      },
+    })
+    return new Response(response, {
+      headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'private, no-store' },
+    })
+  }
+  const result = await client().chat.completions.create(params, options)
   const message = result.choices[0]?.message.content?.trim()
   if (!message || message.length > (guest ? 4000 : 12000))
     return error(502, 'No usable reply. Request a shorter answer.')
-  return json({ conversationId, message, model: result.model, voiceMode: voiceMode(messages.at(-1).content) })
+  return json({
+    conversationId,
+    message,
+    model: result.model,
+    voiceMode: voiceMode(messages.at(-1).content),
+  })
 }
 export default async function api(req: Request, context: Context) {
   try {
     return await handle(req, context)
   } catch (e) {
     console.error(
-      'ULTRON request failed',
+      'RyxenAI request failed',
       e instanceof OpenAI.APIError ? e.status : e instanceof Error ? e.name : 'unknown',
     )
     if (e instanceof OpenAI.APIError && e.status === 429)

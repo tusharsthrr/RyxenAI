@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { LanguagePreference } from './api'
 
 export const languages = {
@@ -37,6 +37,16 @@ export function useVoice(
   append: (text: string) => void,
   warn: (error: string) => void,
 ) {
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const [selected, select] = useState(() => localStorage.getItem('ryxen.voice') || '')
+  useEffect(() => {
+    const synth = window.speechSynthesis
+    if (!synth) return
+    const refresh = () => setVoices(synth.getVoices())
+    refresh()
+    synth.addEventListener('voiceschanged', refresh)
+    return () => synth.removeEventListener('voiceschanged', refresh)
+  }, [])
   const mic = useRef<Recognition | null>(null)
   const speech = useRef<SpeechSynthesisUtterance | null>(null)
   const [listening, listen] = useState(false)
@@ -101,11 +111,12 @@ export function useVoice(
     if (!window.speechSynthesis) return warn('Voice playback unavailable in this browser.')
     const line = new SpeechSynthesisUtterance(text.replace(/[*#_`]/g, ''))
     line.lang = /[\u0900-\u097f]/.test(text) ? 'hi-IN' : locales[language]
-    const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith(line.lang.slice(0, 2)))
+    const matching = speechSynthesis.getVoices().filter((v) => v.lang.startsWith(line.lang.slice(0, 2)))
     line.voice =
-      voices.find((v) => v.lang === line.lang && /natural|neural|premium/i.test(v.name)) ??
-      voices.find((v) => v.lang === line.lang) ??
-      voices[0] ??
+      voices.find((v) => v.voiceURI === selected) ??
+      matching.find((v) => v.lang === line.lang && /natural|neural|premium/i.test(v.name)) ??
+      matching.find((v) => v.lang === line.lang) ??
+      matching[0] ??
       null
     line.rate = mode === 'analytical' || mode === 'serious' ? 0.93 : 1
     speech.current = line
@@ -123,5 +134,5 @@ export function useVoice(
     }
     speechSynthesis.speak(line)
   }
-  return { stop, dictate, read, listening, speaking }
+  return { voices, selected, select, stop, dictate, read, listening, speaking }
 }

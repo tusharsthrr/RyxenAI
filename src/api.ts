@@ -13,7 +13,9 @@ async function authRequest(path: string, options?: RequestInit) {
     headers: { 'Content-Type': 'application/json', ...(options?.headers ?? {}) },
     credentials: 'include',
   })
-  const body = await response.json().catch(() => ({ detail: 'The server returned an invalid response.' }))
+  const body = await response
+    .json()
+    .catch(() => ({ detail: 'The server returned an invalid response.' }))
   if (body.authenticated === false) throw new Error('Authentication required.')
   if (!response.ok || body.detail)
     throw new Error(body.detail ?? `Authentication request failed with status ${response.status}.`)
@@ -24,7 +26,10 @@ export const getSession = () => authRequest('/auth/session')
 export const login = (identifier: string, password: string) =>
   authRequest('/auth/login', { method: 'POST', body: JSON.stringify({ identifier, password }) })
 export const register = (name: string, username: string, email: string, password: string) =>
-  authRequest('/auth/register', { method: 'POST', body: JSON.stringify({ name, username, email, password }) })
+  authRequest('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ name, username, email, password }),
+  })
 
 export const logout = () => authRequest('/auth/logout', { method: 'POST' })
 export async function health() {
@@ -50,6 +55,8 @@ export async function sendChatMessage(
   messages: ChatMessage[],
   language: LanguagePreference,
   account?: string,
+  signal?: AbortSignal,
+  progress?: (text: string) => void,
 ) {
   const context: ChatMessage[] = []
   let remaining = account ? (import.meta.env.PROD ? 32000 : 140000) : 12000
@@ -62,12 +69,47 @@ export async function sendChatMessage(
   const response = await fetch(API_BASE + (account ? '/chat' : '/guest/chat'), {
     method: 'POST',
     credentials: 'include',
-    signal: AbortSignal.timeout(account ? 55000 : 35000),
+    signal: AbortSignal.any([AbortSignal.timeout(account ? 55000 : 35000), ...(signal ? [signal] : [])]),
     headers: { 'Content-Type': 'application/json', ...(account ? { 'X-Ultron-Account': account } : {}) },
-    body: JSON.stringify({ conversationId, messages: context, language }),
+    body: JSON.stringify({ conversationId, messages: context, language, stream: !!progress }),
   })
+  if (
+    response.ok &&
+    response.body &&
+    response.headers.get('content-type')?.startsWith('application/x-ndjson')
+  ) {
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer = '',
+      message = ''
+    try {
+      while (true) {
+        const chunk = await reader.read()
+        if (chunk.done) throw new Error('Response interrupted. Retry when ready.')
+        buffer += chunk.value
+        const lines = buffer.split('\n')
+        buffer = lines.pop()!
+        for (const line of lines) {
+          if (!line.trim()) continue
+          const event = JSON.parse(line)
+          if (event.detail) throw new Error(event.detail)
+          if (event.done && message.trim())
+            return { message, voiceMode: String(event.voiceMode || 'normal') }
+          if (event.delta) {
+            message += event.delta
+            progress?.(message)
+          }
+        }
+      }
+    } finally {
+      void reader.cancel().catch(() => {})
+    }
+  }
   const body = await response.json().catch(() => null)
-  if (!response.ok || !body?.message?.trim() || /ai backend is currently unreachable/i.test(body.message))
+  if (
+    !response.ok ||
+    !body?.message?.trim() ||
+    /ai backend is currently unreachable/i.test(body.message)
+  )
     throw new Error(
       typeof body?.detail === 'string' ? body.detail : 'No reply received. Check the engine and retry.',
     )

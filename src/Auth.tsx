@@ -50,7 +50,7 @@ export function AuthPage({
         {mode === 'register' && (
           <>
             <label>
-              FULL NAME
+              Full name
               <input
                 value={name}
                 onChange={(event) => setName(event.target.value)}
@@ -59,7 +59,7 @@ export function AuthPage({
               />
             </label>
             <label>
-              USERNAME
+              Username
               <input
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
@@ -68,7 +68,7 @@ export function AuthPage({
               />
             </label>
             <label>
-              EMAIL
+              Email
               <input
                 type="email"
                 value={email}
@@ -81,7 +81,7 @@ export function AuthPage({
         )}
         {mode === 'login' && (
           <label>
-            USERNAME OR EMAIL
+            Username or email
             <input
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
@@ -91,7 +91,7 @@ export function AuthPage({
           </label>
         )}
         <label>
-          PASSWORD (10+ CHARACTERS)
+          Password (10+ characters)
           <div className="password-field">
             <input
               type={showPassword ? 'text' : 'password'}
@@ -113,7 +113,7 @@ export function AuthPage({
         {mode === 'register' && (
           <>
             <label>
-              CONFIRM PASSWORD
+              Confirm password
               <input
                 autoComplete="new-password"
                 type={showPassword ? 'text' : 'password'}

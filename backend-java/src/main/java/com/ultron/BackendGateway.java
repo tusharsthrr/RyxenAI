@@ -50,7 +50,7 @@ public final class BackendGateway {
         server.createContext("/api/chat", BackendGateway::chat);
         server.createContext("/api/guest/chat", BackendGateway::guest);
         server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(12)); server.start();
-        System.out.println("ULTRON Java gateway listening on http://127.0.0.1:" + port);
+        System.out.println("RyxenAI Java gateway listening on http://127.0.0.1:" + port);
     }
 
     private static void health(HttpExchange exchange) throws IOException {
@@ -141,10 +141,23 @@ public final class BackendGateway {
                 .timeout(java.time.Duration.ofSeconds(guest ? 30 : 50))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
-            var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 422)
-                respond(exchange, 422, "{\"detail\":\"Invalid message format or length.\"}");
-            else respond(exchange, response.statusCode(), response.body());
+            var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            try (var stream = response.body()) {
+                if (response.headers().firstValue("Content-Type").orElse("").startsWith("application/x-ndjson")) {
+                    exchange.getResponseHeaders().set("Content-Type", "application/x-ndjson");
+                    exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                    exchange.sendResponseHeaders(200, 0);
+                    try (var output = exchange.getResponseBody()) {
+                        byte[] buffer = new byte[4096];
+                        for (int count; (count = stream.read(buffer)) != -1;) {
+                            output.write(buffer, 0, count);
+                            output.flush();
+                        }
+                    } catch (IOException disconnected) { exchange.close(); }
+                } else if (response.statusCode() == 422)
+                    respond(exchange, 422, "{\"detail\":\"Invalid message format or length.\"}");
+                else respond(exchange, response.statusCode(), new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+            }
         } catch (java.net.http.HttpTimeoutException error) {
             respond(exchange, 504, "{\"detail\":\"The engine timed out. Try again.\"}");
         } catch (Exception error) {
