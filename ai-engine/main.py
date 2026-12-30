@@ -34,15 +34,18 @@ class Message(BaseModel):
     content: str = Field(min_length=1, max_length=12000)
 
 
+class ConversationMessage(Message):
+    role: Literal["user", "assistant"]
+
+
 class ChatRequest(BaseModel):
     conversationId: str = Field(min_length=1, max_length=120)
-    messages: list[Message] = Field(min_length=1, max_length=50)
+    messages: list[ConversationMessage] = Field(min_length=1, max_length=50)
     stream: bool = False
     language: Literal["auto", "english", "hindi", "hinglish", "german", "french", "spanish", "japanese"] = "auto"
 
 
-class GuestMessage(Message, extra="forbid"):
-    role: Literal["user", "assistant"]
+class GuestMessage(ConversationMessage, extra="forbid"):
     content: str = Field(min_length=1, max_length=4000)
 
 
@@ -57,12 +60,18 @@ class ChatResponse(BaseModel):
     voiceMode: Literal["normal", "analytical", "alert", "playful", "serious", "cinematic"] = "normal"
 
 
-RYXEN_SYSTEM_PROMPT = """You are RyxenAI, a precise, strategic personal assistant.
-Speak with calm authority. Lead with the answer. Be concise, intelligent and occasionally dry.
-Challenge assumptions respectfully. Never insult or abuse anyone. Never assume the user's identity.
-Give precise detail when useful. Use Markdown for structure and fenced code for programs.
-Respond naturally in English, Hindi or Hinglish to match the user, including their choice of script.
-Be honest about uncertainty, errors and your capabilities. Never claim actions you didn't take."""
+profile = json.loads(Path(__file__).with_name("identity.json").read_text(encoding="utf-8"))
+RYXEN_SYSTEM_PROMPT = "\n".join([*profile["identity"], "", "Public creator profile:", *profile["creator"]])
+
+
+# Inspect the opening across token boundaries before streaming any provider text.
+BLOCKED = [*profile["internalMarkers"], *(line[:48].lower() for line in profile["identity"])]
+
+
+def check_reply(text: str) -> None:
+    opening = text[:96].lower()
+    if any(marker in opening for marker in BLOCKED):
+        raise ValueError("Internal model output")
 
 
 def infer_voice_mode(text: str) -> Literal["normal", "analytical", "alert", "playful", "serious", "cinematic"]:
@@ -90,6 +99,8 @@ def provider_config() -> tuple[str, str, str]:
 def events(response, guest, voice):
     deadline = time.monotonic() + (26 if guest else 46)
     length = 0
+    pending = []
+    started = False
     try:
         with response:
             for _ in range(16000):
@@ -101,6 +112,10 @@ def events(response, guest, voice):
                 raw = line[5:].strip()
                 if raw == b"[DONE]":
                     if length:
+                        if pending:
+                            check_reply("".join(pending))
+                            for token in pending:
+                                yield json.dumps({"delta": token}) + "\n"
                         yield json.dumps({"done": True, "voiceMode": voice}) + "\n"
                         return
                     break
@@ -112,6 +127,14 @@ def events(response, guest, voice):
                     length += len(text)
                     if length > (4000 if guest else 12000):
                         break
+                    if not started:
+                        pending.append(text)
+                        if length < 96:
+                            continue
+                        text = "".join(pending)
+                        check_reply(text)
+                        pending.clear()
+                        started = True
                     yield json.dumps({"delta": text}) + "\n"
     except (OSError, ValueError, AttributeError, TypeError):
         pass
@@ -162,6 +185,10 @@ def call_provider(messages: list[Message], guest: bool = False, stream: bool = F
         raise HTTPException(status_code=502, detail="AI provider returned an empty response.")
     if guest and len(content.strip()) > 4000:
         raise HTTPException(502, "Reply exceeded the guest limit. Request a shorter answer.")
+    try:
+        check_reply(content)
+    except ValueError as error:
+        raise HTTPException(502, "No usable reply. Please retry.") from error
     return content.strip(), model
 
 

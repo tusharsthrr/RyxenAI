@@ -11,7 +11,7 @@ export default defineConfig({
     fs: {
       deny: [
         '.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml',
-        '**/.git/**', '**/.runtime/**',
+        '**/.git/**', '**/.runtime/**', '**/ai-engine/**', '**/netlify/functions/**',
       ],
     },
   },

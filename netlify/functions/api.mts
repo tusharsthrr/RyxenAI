@@ -1,3 +1,4 @@
+import profile from '../../ai-engine/identity.json' with { type: 'json' }
 import { getDatabase } from '@netlify/database'
 import type { Config, Context } from '@netlify/functions'
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
@@ -13,12 +14,15 @@ const random = () => randomBytes(32).toString('hex')
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 const cookie = '__Host-ultron'
 const languages = ['auto', 'english', 'hindi', 'hinglish', 'german', 'french', 'spanish', 'japanese']
-const prompt = `You are RyxenAI, a precise, strategic personal assistant.
-Speak with calm authority. Lead with the answer. Be concise, intelligent and occasionally dry.
-Challenge assumptions respectfully. Never insult or abuse anyone. Never assume the user's identity.
-Give precise detail when useful. Use Markdown for structure and fenced code for programs.
-Respond naturally in English, Hindi or Hinglish to match the user, including their choice of script.
-Be honest about uncertainty, errors and your capabilities. Never claim actions you didn't take.`
+const prompt = [...profile.identity, '', 'Public creator profile:', ...profile.creator].join('\n')
+const blocked = [
+  ...profile.internalMarkers,
+  ...profile.identity.map((line) => line.slice(0, 48).toLowerCase()),
+]
+function internalOutput(text: string) {
+  const opening = text.slice(0, 96).toLowerCase()
+  return blocked.some((marker) => opening.includes(marker))
+}
 function json(data: unknown, status = 200, token?: string) {
   const headers = new Headers({ 'Cache-Control': 'private, no-store' })
   if (token !== undefined)
@@ -194,6 +198,8 @@ async function handle(req: Request, context: Context) {
     const line = (data: unknown) => encoder.encode(JSON.stringify(data) + '\n')
     const response = new ReadableStream({
       async start(controller) {
+        let pending = ''
+        let started = false
         let length = 0,
           finished = false
         try {
@@ -204,9 +210,18 @@ async function handle(req: Request, context: Context) {
             if (!delta) continue
             length += delta.length
             if (length > (guest ? 4000 : 12000)) break
-            controller.enqueue(line({ delta }))
+            if (!started) {
+              pending += delta
+              if (pending.length < 96) continue
+              if (internalOutput(pending)) throw new Error('Internal model output')
+              controller.enqueue(line({ delta: pending }))
+              started = true
+              pending = ''
+            } else controller.enqueue(line({ delta }))
           }
           if (!finished || !length || length > (guest ? 4000 : 12000)) throw new Error()
+          if (internalOutput(pending)) throw new Error('Internal model output')
+          if (pending) controller.enqueue(line({ delta: pending }))
           controller.enqueue(line({ done: true, voiceMode: voiceMode(messages.at(-1).content) }))
         } catch {
           if (stream.controller.signal.aborted) return
@@ -225,7 +240,7 @@ async function handle(req: Request, context: Context) {
   }
   const result = await client().chat.completions.create(params, options)
   const message = result.choices[0]?.message.content?.trim()
-  if (!message || message.length > (guest ? 4000 : 12000))
+  if (!message || internalOutput(message) || message.length > (guest ? 4000 : 12000))
     return error(502, 'No usable reply. Request a shorter answer.')
   return json({
     conversationId,
