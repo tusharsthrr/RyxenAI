@@ -1,2 +1,2 @@
-# Preserve the applied Netlify migration byte for byte, including its final CRLF.
+# Preserve the applied Netlify migration byte for byte, including all CRLF line endings.
 netlify/database/migrations/20261229000100_create_ultron.sql -text whitespace=cr-at-eol
